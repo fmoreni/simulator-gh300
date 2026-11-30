@@ -10,12 +10,13 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
   var app = document.getElementById('app');
   var store = GHX.Storage.open();
   var dnd = null;
+  var modalReturnKey = null;
+  var renderedScreen = null;
   var now = function () { return Date.now(); };
 
   var ui = {
     screen: 'home',
     att: null,
-    pre: 0,
     filter: 'all',
     instrOpen: true,
     cs: { open: {}, all: false },
@@ -30,6 +31,40 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
 
   var SIZES = [0.9, 1, 1.15, 1.3];
   var SCHEMES = ['auto', 'light', 'dark', 'contrast'];
+  var bankStatsCache = Object.create(null);
+  var fixedQuestionCount = null;
+  var homeReadCache = null;
+
+  function bankStatsFor(bank) {
+    if (bank.dynamic) return GHX.bankStats(bank);
+    if (!bankStatsCache[bank.id]) bankStatsCache[bank.id] = GHX.bankStats(bank);
+    return bankStatsCache[bank.id];
+  }
+
+  function homeHistory(bankId) {
+    if (!homeReadCache) return store.history(bankId);
+    var key = bankId || '__all__';
+    if (!Object.prototype.hasOwnProperty.call(homeReadCache.history, key)) {
+      homeReadCache.history[key] = store.history(bankId);
+    }
+    return homeReadCache.history[key];
+  }
+
+  function homeActive(bankId) {
+    if (!homeReadCache) return store.active(bankId);
+    if (!Object.prototype.hasOwnProperty.call(homeReadCache.active, bankId)) {
+      homeReadCache.active[bankId] = store.active(bankId);
+    }
+    return homeReadCache.active[bankId];
+  }
+
+  function fixedQuestionTotal() {
+    if (fixedQuestionCount == null) {
+      fixedQuestionCount = GHX.listBanks().filter(function (b) { return !b.dynamic; })
+        .reduce(function (n, b) { return n + GHX.bankItems(b).length; }, 0);
+    }
+    return fixedQuestionCount;
+  }
 
   function applyPrefs() {
     var root = document.documentElement;
@@ -61,6 +96,8 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
   function render() {
     var active = document.activeElement;
     var key = active && active.getAttribute && active.getAttribute('data-k');
+    var screenChanged = renderedScreen !== null && renderedScreen !== ui.screen;
+    var dialogBefore = app.querySelector('[role="dialog"]');
     var scrollEl = document.querySelector('.q-scroll');
     var scrollTop = scrollEl ? scrollEl.scrollTop : 0;
     var html;
@@ -77,24 +114,49 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
     }
     app.innerHTML = html + '<div id="sr" class="sr-only" aria-live="polite"></div>';
     app.className = 'scr-' + ui.screen;
+    renderedScreen = ui.screen;
+    Array.prototype.forEach.call(app.querySelectorAll('.q-scroll, .case-pane, .rv-wrap, .split, .xbody, .pd-table-wrap'), function (el) {
+      var scrollable = el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+      if (scrollable) { el.tabIndex = 0; el.setAttribute('data-scroll-tab', ''); }
+      else if (el.hasAttribute('data-scroll-tab')) { el.removeAttribute('tabindex'); el.removeAttribute('data-scroll-tab'); }
+    });
+    var dialogAfter = app.querySelector('[role="dialog"]');
+    var openingDialog = !dialogBefore && !!dialogAfter;
+    var closingDialog = !!dialogBefore && !dialogAfter;
+    if (openingDialog) modalReturnKey = key;
     if (dnd) dnd.refresh();
     var sc = document.querySelector('.q-scroll');
     if (sc && ui.keepScroll) sc.scrollTop = scrollTop;
     ui.keepScroll = false;
-    var target = key && app.querySelector('[data-k="' + key + '"]');
-    if (!target && ui.modal) target = app.querySelector('.modal [data-k]');
+    var target;
+    if (dialogAfter) {
+      target = key && dialogAfter.querySelector('[data-k="' + key + '"]');
+      if (!target) target = dialogAfter.querySelector('input[type="radio"]:checked');
+      var scrollPanel = dialogAfter.querySelector('.modal');
+      var scrollableDialog = scrollPanel && scrollPanel.scrollHeight > scrollPanel.clientHeight + 1;
+      if (scrollPanel) scrollPanel.tabIndex = scrollableDialog ? 0 : -1;
+      if (!target && scrollableDialog) target = scrollPanel;
+      if (!target) target = dialogAfter.querySelector('[data-k]');
+    } else {
+      target = key && app.querySelector('[data-k="' + key + '"]');
+      if (!target && closingDialog && modalReturnKey) {
+        target = app.querySelector('[data-k="' + modalReturnKey + '"]') || app.querySelector('[data-k="home-title"]');
+      }
+      if (!target && screenChanged) target = app.querySelector('h1');
+    }
+    if (target && target.tagName === 'H1' && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
     if (target) { try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); } }
+    if (closingDialog) modalReturnKey = null;
   }
 
   // ---------- início ----------
 
-  function typeList(b) {
-    var st = GHX.bankStats(b);
-    return Object.keys(st.types).map(function (k) { return GHX.typeLabel(k); }).join(' · ');
+  function typeList(stats) {
+    return Object.keys(stats.types).map(function (k) { return GHX.typeLabel(k); }).join(' · ');
   }
 
-  function sectionList(b) {
-    var secs = GHX.buildSections(b);
+  function sectionList(stats) {
+    var secs = stats.sections;
     if (secs.length === 1) return 'Seção única com ' + secs[0].items.length + ' questões';
     return secs.map(function (s) {
       var name = s.kind === 'case' ? 'Estudo de caso' : s.kind === 'ps' ? 'Série problema–solução' : 'Questões';
@@ -118,9 +180,9 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
   };
 
   function bankCard(b) {
-    var st = GHX.bankStats(b);
-    var active = store.active(b.id);
-    var hist = store.history(b.id);
+    var st = bankStatsFor(b);
+    var active = homeActive(b.id);
+    var hist = homeHistory(b.id);
     var last = hist[0];
     var best = hist.length ? Math.max.apply(null, hist.map(function (a) { return a.result.pct; })) : null;
     var num = b.dynamic ? ico('shuffle') : esc((b.title.match(/\d+/) || [''])[0]);
@@ -141,9 +203,9 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
       '<ul class="sh-facts">' +
       '<li>' + ico('list') + '<span><strong>' + st.count + '</strong> questões</span></li>' +
       '<li>' + ico('clock') + '<span><strong>' + b.minutes + '</strong> min</span></li>' +
-      '<li>' + ico('layers') + '<span>' + esc(sectionList(b)) + '</span></li>' +
+      '<li>' + ico('layers') + '<span>' + esc(sectionList(st)) + '</span></li>' +
       '</ul>' +
-      '<p class="sh-types"><span class="sh-sr">Tipos de item: </span>' + esc(typeList(b)) + '</p>' +
+      '<p class="sh-types"><span class="sh-sr">Tipos de item: </span>' + esc(typeList(st)) + '</p>' +
       (b.dynamic ? mixFacts(b) : '') +
       '<div class="sh-actions">' + actions.join('') + '</div>' +
       (extraActions.length ? '<div class="sh-actions-2">' + extraActions.join('') + '</div>' : '') +
@@ -166,6 +228,7 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
   }
 
   function renderHome() {
+    homeReadCache = { history: Object.create(null), active: Object.create(null) };
     var all = GHX.listBanks();
     var groups = ['Iniciante', 'Intermediário', 'Avançado'].map(function (name) {
       return { name: name, ui: LEVEL_UI[name], banks: all.filter(function (b) { return b.level === name; }) };
@@ -178,48 +241,90 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
     groups = groups.filter(function (g) { return g.banks.length; });
     var extra = !!store.pref('extraTime');
     var lang = store.pref('lang') === 'en' ? 'en' : 'pt';
-    var done = store.history().length;
+    var done = homeHistory().length;
     var fixed = all.filter(function (b) { return !b.dynamic; });
-    var totalQ = fixed.reduce(function (n, b) { return n + GHX.bankItems(b).length; }, 0);
-    var actives = all.map(function (b) { var a = store.active(b.id); return a ? { b: b, a: a } : null; }).filter(Boolean);
+    var totalQ = fixedQuestionTotal();
+    var actives = all.map(function (b) { var a = homeActive(b.id); return a ? { b: b, a: a } : null; }).filter(Boolean);
+    var completedBanks = fixed.filter(function (b) { return homeHistory(b.id).length > 0; }).length;
+    var suggestedBank = fixed.find(function (b) { return homeHistory(b.id).length === 0; });
+    if (!suggestedBank && fixed.length) {
+      suggestedBank = fixed.reduce(function (best, candidate) {
+        var current = homeHistory(candidate.id)[0];
+        var bestLast = best && homeHistory(best.id)[0];
+        var score = current && current.result ? current.result.pct : 100;
+        var bestScore = bestLast && bestLast.result ? bestLast.result.pct : 100;
+        return !best || score < bestScore ? candidate : best;
+      }, null);
+    }
+    var currentAttempt = actives[0] || null;
+    var nextBank = currentAttempt ? currentAttempt.b : suggestedBank;
+    var nextHistory = nextBank ? homeHistory(nextBank.id) : [];
+    var nextAction = currentAttempt
+      ? '<button type="button" class="sh-btn sh-btn-primary" data-act="continue" data-bank="' + currentAttempt.b.id + '" data-k="home-next-continue">' + ico('play') + 'Continuar tentativa</button>'
+      : nextBank
+        ? '<button type="button" class="sh-btn sh-btn-primary" data-act="start" data-mode="study" data-bank="' + nextBank.id + '" data-k="home-next-study">' + ico('book') + 'Começar modo estudo</button>'
+        : '';
+    var nextDescription = currentAttempt
+      ? 'Há uma tentativa em andamento. Continue do ponto em que parou.'
+      : nextHistory.length
+        ? 'Revise o resultado mais baixo antes de avançar para outro nível.'
+        : 'Comece sem cronômetro e veja a explicação após cada resposta.';
 
     var hero = '<header class="sh-hero">' +
-      '<div class="sh-hero-main"><span class="sh-badge">' + ico('copilot') + 'GitHub Copilot · ' + esc(CERT.exam.split(':')[0]) + '</span>' +
-      '<h1>Sala de prova GH-300</h1>' +
-      '<p>Simulados para o ' + esc(CERT.exam) + ', no formato da prova oficial e com os domínios do guia de estudo (skills measured as of ' + esc(CERT.asOf.split('-').reverse().join('/')) + ').</p>' +
+      '<div class="sh-hero-main"><span class="sh-badge">' + ico('copilot') + 'Preparação guiada · ' + esc(CERT.exam.split(':')[0]) + '</span>' +
+      '<h1 data-k="home-title" tabindex="-1">Prepare-se para a GH-300</h1>' +
+      '<p>Estude com explicações, acompanhe seu avanço e pratique o tempo de prova.</p>' +
       '<ul class="sh-stats">' +
-      '<li><strong>' + all.length + '</strong><span>simulados</span></li>' +
+      '<li><strong>' + completedBanks + ' / ' + fixed.length + '</strong><span>simulados concluídos</span></li>' +
       '<li><strong>' + totalQ + '</strong><span>questões originais</span></li>' +
-      '<li><strong>' + CERT.minutes + '</strong><span>minutos por prova</span></li>' +
-      '<li><strong>' + CERT.passing + '</strong><span>para aprovação (de 1000)</span></li>' +
+      '<li><strong>' + CERT.minutes + ' min</strong><span>na prova oficial</span></li>' +
       '</ul></div>' +
       '<div class="sh-hero-actions">' +
-      '<button type="button" class="sh-btn sh-btn-light" data-act="dash" data-k="home-dash">' + ico('gauge') + 'Painel de progresso' + (done ? '<span class="sh-count">' + done + '</span>' : '') + '</button>' +
-      '<button type="button" class="sh-btn sh-btn-ghost" data-act="scheme" data-k="home-scheme">' + ico('sun') + 'Color Scheme</button>' +
+      '<button type="button" class="sh-btn sh-btn-light" data-act="dash" data-k="home-dash">' + ico('gauge') + 'Painel de prontidão' + (done ? '<span class="sh-count">' + done + '</span>' : '') + '</button>' +
+      '<button type="button" class="sh-btn sh-btn-ghost" data-act="scheme" data-k="home-scheme">' + ico('sun') + 'Tema</button>' +
       '</div></header>';
 
-    var resume = actives.length ? '<section class="sh-resume" aria-label="Tentativas em andamento"><div class="sh-resume-h">' + ico('play') + '<strong>Continue de onde parou</strong></div><ul>' +
+    var resume = actives.length > 1 ? '<section class="sh-resume" aria-label="Outras tentativas em andamento"><div class="sh-resume-h">' + ico('play') + '<strong>Outras tentativas em andamento</strong></div><ul>' +
       actives.map(function (x) {
         var a = x.a, answered = Object.keys(a.answers || {}).length, total = S.total(a);
         return '<li><span><strong>' + esc(x.b.title) + '</strong><small>' + (a.mode === 'exam' ? 'Modo exame' : 'Modo estudo') + (a.lang === 'en' ? ' · English' : '') + ' · ' + answered + ' de ' + total + ' respondidas</small></span>' +
           '<button type="button" class="sh-btn sh-btn-primary" data-act="continue" data-bank="' + x.b.id + '" data-k="resume-' + x.b.id + '">' + ico('play') + 'Continuar</button></li>';
       }).join('') + '</ul></section>' : '';
 
-    var setup = '<section class="sh-setup" aria-label="Preferências da prova">' +
+    var setup = '<section id="sh-setup" class="sh-setup" aria-label="Preferências do treino" tabindex="-1">' +
       '<div class="sh-pref"><div class="sh-pref-h">' + ico('globe') + '<strong id="lang-h">Idioma das questões</strong></div>' +
       '<div class="sh-seg" role="radiogroup" aria-labelledby="lang-h">' + GHX.LANGS.map(function (l) {
         return '<label class="sh-seg-opt' + (lang === l.id ? ' sel' : '') + '"><input type="radio" name="lang" data-act="lang" data-v="' + l.id + '" data-k="lang-' + l.id + '"' + (lang === l.id ? ' checked' : '') + '><span>' + esc(l.label) + '</span></label>';
       }).join('') + '</div>' +
-      '<p>A mesma prova, com as mesmas questões e o mesmo gabarito, nos dois idiomas. Vale para as próximas tentativas; a prova oficial é em inglês.</p></div>' +
+      '<p>Escolha o idioma das próximas tentativas. O inglês ajuda a treinar nas condições da prova oficial.</p></div>' +
       '<div class="sh-pref"><div class="sh-pref-h">' + ico('clock') + '<strong>Tempo extra</strong></div>' +
       '<label class="sh-switch"><input type="checkbox" role="switch" data-act="extra" data-k="extra"' + (extra ? ' checked' : '') + '><span class="sh-switch-ui" aria-hidden="true"></span><span>Acrescentar 30 minutos no modo exame</span></label>' +
-      '<p>Acomodação para quem não tem inglês como língua nativa, como na prova oficial.</p></div>' +
-      '<div class="sh-pref sh-pref-info"><div class="sh-pref-h">' + ico('info') + '<strong>Sobre o simulador</strong></div>' +
-      '<p>Simulador independente, sem vínculo com GitHub, Microsoft ou Pearson VUE. As questões são originais e baseadas na documentação oficial. A moldura segue o <a href="' + esc(CERT.sandbox) + '" target="_blank" rel="noopener">sandbox oficial das provas do GitHub</a>: uma única seção, sem estudo de caso, com questões de múltipla escolha, Drag and Drop, Build List Reorder e Active Screen.</p></div>' +
+      '<p>Disponível para quem não tem inglês como idioma principal.</p></div>' +
       '</section>';
 
+    var nextName = nextBank ? esc(nextBank.title) : '';
+    var nextReason = currentAttempt
+      ? (currentAttempt.a.mode === 'exam' ? 'Modo exame em andamento' : 'Modo estudo em andamento')
+      : nextHistory.length
+        ? 'Último resultado: ' + pctTxt(nextHistory[0].result.pct)
+        : 'Primeiro passo recomendado';
+    var roadmap = '<section class="sh-roadmap" aria-labelledby="roadmap-title">' +
+      '<header class="sh-roadmap-head"><div><span class="sh-section-kicker">Seu roteiro</span><h2 id="roadmap-title">Três passos para se preparar</h2></div>' +
+      '<p>Estude, acompanhe seu avanço e pratique sob tempo.</p></header>' +
+      '<ol class="sh-roadmap-list">' +
+      '<li class="sh-roadmap-step"><span class="sh-step-number" aria-hidden="true">01</span><div><h3>Ajuste seu treino</h3>' +
+      '<p>Escolha o idioma. Tempo extra é opcional.</p><button type="button" class="sh-link" data-act="setup-focus" data-k="setup-focus">Revisar preferências</button></div></li>' +
+      '<li class="sh-roadmap-step sh-roadmap-step-current" aria-current="step"><span class="sh-step-number" aria-hidden="true">02</span><div>' +
+      '<h3>' + (currentAttempt ? 'Retome de onde parou' : 'Aprenda com explicações') + '</h3><p>' + (currentAttempt ? esc(nextDescription) : 'Estude sem cronômetro e veja as explicações.') + '</p>' +
+      (nextBank ? '<div class="sh-next-bank"><span>' + nextName + '</span><small>' + esc(nextReason) + '</small></div>' + nextAction : '') +
+      '</div></li>' +
+      '<li class="sh-roadmap-step"><span class="sh-step-number" aria-hidden="true">03</span><div><h3>Acompanhe sua prontidão</h3>' +
+      '<p>Veja lacunas no painel e depois pratique em modo exame.</p>' +
+      '<button type="button" class="sh-link" data-act="dash" data-k="roadmap-dash">Ver painel de prontidão</button></div></li>' +
+      '</ol></section>';
+
     var levels = groups.map(function (g) {
-      var doneN = g.banks.filter(function (b) { return store.history(b.id).length; }).length;
+      var doneN = g.banks.filter(function (b) { return homeHistory(b.id).length; }).length;
       return '<section class="sh-level ' + g.ui.cls + '" data-level="' + esc(g.name) + '" aria-labelledby="lv-' + esc(g.ui.cls) + '">' +
         '<header class="sh-level-h"><div><span class="sh-level-tag">Nível</span><h2 id="lv-' + esc(g.ui.cls) + '">' + esc(g.name) + '</h2>' + (g.ui.note ? '<p>' + esc(g.ui.note) + '</p>' : '') + '</div>' +
         '<div class="sh-level-p"><span>' + doneN + ' de ' + g.banks.length + ' feitos</span><span class="sh-track" aria-hidden="true"><span style="width:' + (100 * doneN / g.banks.length).toFixed(1) + '%"></span></span></div></header>' +
@@ -227,68 +332,87 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
     }).join('');
 
     var maxW = Math.max.apply(null, CERT.domains.map(function (d) { return d.weight[1]; }));
-    var about = '<section class="sh-about" aria-labelledby="about-h"><h2 id="about-h">Sobre a prova e a pontuação</h2><div class="sh-about-grid">' +
-      '<article class="sh-info">' + ico('clock') + '<h3>Duração e formato</h3><p>A GH-300 tem <strong>100 minutos</strong>. O número de questões não é publicado na página do exame; o GitHub descreve suas provas como cerca de 60 questões pontuadas mais itens de pré-teste não pontuados, que não dá para identificar. Os simulados completos daqui têm 60 questões.</p></article>' +
+    var about = '<details class="sh-about-details"><summary>Sobre a prova e a pontuação</summary>' +
+      '<section class="sh-about" aria-labelledby="about-h"><h2 id="about-h">Formato, pontuação e domínios</h2><div class="sh-about-grid">' +
+      '<article class="sh-info">' + ico('clock') + '<h3>Duração e formato</h3><p>A GH-300 tem <strong>100 minutos</strong>. O número de questões não é publicado na página do exame; o GitHub descreve suas provas como cerca de 60 questões pontuadas mais itens de pré-teste não pontuados, que não dá para identificar. Os simulados completos daqui têm 60 questões, em uma seção única e sem estudos de caso.</p></article>' +
       '<article class="sh-info">' + ico('target') + '<h3>Pontuação</h3><p>Este simulador mostra o <strong>aproveitamento em %</strong>, com crédito parcial nos itens de várias partes. A prova real usa uma <strong>escala de 1 a 1000</strong> e exige <strong>700</strong> para aprovação; a conversão a partir dos acertos <strong>não é pública</strong>. Portanto, 70% aqui não equivale a 700 na prova.</p></article>' +
       '<article class="sh-info sh-domains">' + ico('grid') + '<h3>Domínios e pesos</h3><ul>' + CERT.domains.map(function (d) {
         return '<li><span>' + d.d + '. ' + esc(d.name) + '</span><span class="sh-w">' + d.weight[0] + '–' + d.weight[1] + '%</span><span class="sh-track" aria-hidden="true"><span style="width:' + (100 * d.weight[1] / maxW).toFixed(1) + '%"></span></span></li>';
       }).join('') + '</ul></article>' +
-      '</div></section>';
+      '</div></section></details>';
 
     return '<div class="start-screen"><div class="sh-wrap">' + hero +
       (ui.notice ? '<p class="sh-notice" role="status">' + ico('info') + '<span>' + esc(ui.notice) + '</span></p>' : '') +
-      resume + setup + levels + about + '</div>' +
+      resume + roadmap + setup + levels + about + '</div>' +
       (ui.modal ? renderModal() : '') +
       '</div>';
   }
 
   // ---------- pré-prova (mesma sequência do sandbox oficial do GitHub) ----------
 
-  var PRE = ['Candidate Agreement', 'Overview', 'Information and Instructions', 'Ready to Start?'];
-
   function renderPre() {
-    var b = bankText(), a = ui.att, body = '';
+    var b = bankText(), a = ui.att;
     var total = S.total(a);
     var mins = Math.round(a.limitMs / 60000);
     var single = a.sections.length === 1;
-    switch (ui.pre) {
-      case 0:
-        body = '<div class="scrollbox"><p>' + t('pre.agree1') + '</p>' +
-          '<p>' + t('pre.agree2') + '</p></div>' +
-          '<div class="actions pre-agree"><button class="btn link-btn" data-act="pre-decline" data-k="pre-decline">No, I don\'t agree</button>' +
-          '<button class="btn primary" data-act="pre-accept" data-k="pre-accept">Yes, I agree</button></div>';
-        break;
-      case 1:
-        body = '<p class="pre-exam">Exam GH-300: ' + esc(b.title) + '</p>' +
-          '<h2>Welcome!</h2><dl class="pre-facts">' +
-          '<div><dt>Exam Time:</dt><dd>' + mins + ' minutes' + (a.extraTime ? t('pre.extra') : '') + '</dd></div>' +
-          '<div><dt>Total Questions:</dt><dd>' + total + '</dd></div>' +
-          '<div><dt>Minimum Score Required To Pass:</dt><dd>' + t('pre.passing') + '</dd></div></dl>' +
-          '<p class="small muted">' + t('pre.pctnote') + '</p>';
-        break;
-      case 2:
-        body = '<p class="pre-exam">Exam GH-300: ' + esc(b.title) + '</p>' +
-          '<h3>Question Format and Types</h3><p>' + t('pre.formats') + '</p>' +
-          '<h3>Timing</h3><p>' + t('pre.timing') + '</p>' +
-          '<h3>Unscheduled Breaks</h3><p>' + t('pre.breaks') + '</p>' +
-          '<h3>Reviewing Items Later</h3><p>' + t('pre.review') + '</p>' +
-          '<h3>Leaving Feedback on Questions</h3><p>' + t('pre.feedback') + '</p>' +
-          '<h3>Keyboard Shortcuts</h3><p>' + t('pre.keys') + '</p>' +
-          '<h3>Viewing Content</h3><p>' + t('pre.view') + '</p>';
-        break;
-      case 3:
-        body = '<p class="pre-exam">Exam GH-300: ' + esc(b.title) + '</p><dl class="pre-facts">' +
-          '<div><dt>Exam Time:</dt><dd>' + mins + ' minutes</dd></div>' +
-          '<div><dt>Total Questions:</dt><dd>' + total + '</dd></div></dl>' +
-          '<p>' + t(single ? 'pre.single' : 'pre.sections') + '</p>' +
-          '<p>' + t('pre.start') + '</p>';
-        break;
-    }
-    var next = ui.pre === 3 ? '<button class="btn primary nav-btn" data-act="pre-start" data-k="pre-start">Start</button>'
-      : ui.pre > 0 ? '<button class="btn primary nav-btn" data-act="pre-next" data-k="pre-next">Next ›</button>' : '';
-    return '<div class="pre"><div class="pre-card"><h1>' + esc(PRE[ui.pre]) + '</h1>' + body + '</div>' +
-      '<footer class="pre-foot">' + (ui.pre > 1 ? '<button class="btn primary nav-btn" data-act="pre-prev" data-k="pre-prev">‹ Previous</button>' : '') + next + '</footer>' +
-      '<button class="btn ghost small pre-exit" data-act="exit" data-k="pre-exit">Exit simulator</button></div>';
+    var copy = GHX.lang === 'en' ? {
+      title: 'Before you start', steps: 'Steps before starting the exam',
+      agreement: 'Read and accept the candidate agreement', details: 'Review exam details',
+      ready: 'Start when you are ready', instructions: 'View all exam instructions',
+      exam: 'Exam GH-300', time: 'Exam time', questions: 'Questions', passing: 'Passing score',
+      minutes: 'minutes', minute: 'minute', decline: 'No, I don\'t agree',
+      start: 'I agree and start the exam', formats: 'Question formats', timing: 'Timing',
+      breaks: 'Breaks', review: 'Reviewing questions', feedback: 'Question feedback',
+      keys: 'Keyboard and drag-and-drop', viewing: 'Viewing questions', sections: 'Exam layout',
+      singleSection: 'All questions are in one section.', multipleSections: 'Questions are grouped into sections.',
+    } : {
+      title: 'Antes de começar', steps: 'Etapas para iniciar o simulado',
+      agreement: 'Leia e aceite o acordo do candidato', details: 'Confira os detalhes da prova',
+      ready: 'Comece quando estiver pronto', instructions: 'Ver todas as instruções da prova',
+      exam: 'Simulado GH-300', time: 'Tempo de prova', questions: 'Questões', passing: 'Nota de aprovação',
+      minutes: 'minutos', minute: 'minuto', decline: 'Não aceito',
+      start: 'Concordo e começo o simulado', formats: 'Tipos de questão', timing: 'Tempo',
+      breaks: 'Pausas', review: 'Revisão de questões', feedback: 'Comentários nas questões',
+      keys: 'Teclado e arrastar e soltar', viewing: 'Leitura das questões', sections: 'Formato da prova',
+      singleSection: 'Todas as questões ficam em uma única seção.', multipleSections: 'As questões ficam agrupadas em seções.',
+    };
+    var minutes = mins + ' ' + (mins === 1 ? copy.minute : copy.minutes) + (a.extraTime ? t('pre.extra') : '');
+    var instructions = [
+      [copy.formats, t('pre.formats')],
+      [copy.timing, t('pre.timing')],
+      [copy.breaks, t('pre.breaks')],
+      [copy.review, t('pre.review')],
+      [copy.feedback, t('pre.feedback')],
+      [copy.keys, t('pre.keys')],
+      [copy.viewing, t('pre.view')],
+      [copy.sections, t(single ? 'pre.single' : 'pre.sections')],
+    ].map(function (row) {
+      return '<section><h3>' + row[0] + '</h3><p>' + row[1] + '</p></section>';
+    }).join('');
+
+    return '<div class="pre pre-flow">' +
+      '<button class="btn ghost small pre-exit" data-act="exit" data-k="pre-exit">Exit simulator</button>' +
+      '<div class="pre-card pre-flow-card">' +
+      '<p class="pre-kicker">' + copy.exam + ': ' + esc(b.title) + '</p>' +
+      '<h1 data-k="pre-title" tabindex="-1">' + copy.title + '</h1>' +
+      '<ol class="pre-steps" aria-label="' + copy.steps + '">' +
+      '<li class="pre-step"><span class="pre-step-number" aria-hidden="true">1</span><div>' +
+      '<h2>' + copy.agreement + '</h2><p>' + t('pre.agree1') + '</p><p>' + t('pre.agree2') + '</p></div></li>' +
+      '<li class="pre-step"><span class="pre-step-number" aria-hidden="true">2</span><div>' +
+      '<h2>' + copy.details + '</h2><dl class="pre-facts">' +
+      '<div><dt>' + copy.time + '</dt><dd>' + minutes + '</dd></div>' +
+      '<div><dt>' + copy.questions + '</dt><dd>' + total + '</dd></div>' +
+      '<div><dt>' + copy.passing + '</dt><dd>' + t('pre.passing') + '</dd></div></dl>' +
+      '<p class="small muted">' + t('pre.pctnote') + '</p>' +
+      '<details class="pre-instructions"><summary>' + copy.instructions + '</summary>' +
+      '<div class="pre-instructions-grid">' + instructions + '</div></details></div></li>' +
+      '<li class="pre-step"><span class="pre-step-number" aria-hidden="true">3</span><div>' +
+      '<h2>' + copy.ready + '</h2><p>' + t('pre.start') + '</p></div></li>' +
+      '</ol></div>' +
+      '<footer class="pre-foot pre-flow-foot">' +
+      '<button class="btn link-btn" data-act="pre-decline" data-k="pre-decline">' + copy.decline + '</button>' +
+      '<button class="btn primary" data-act="pre-start" data-k="pre-start">' + copy.start + '</button>' +
+      '</footer></div>';
   }
 
   // ---------- prova ----------
@@ -476,7 +600,7 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
   // ---------- modais ----------
 
   function modal(title, body, actions, cls) {
-    return '<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="m-h"><div class="modal ' + (cls || '') + '">' +
+    return '<div class="overlay" role="dialog" aria-modal="true" aria-labelledby="m-h"><div class="modal ' + (cls || '') + '" tabindex="-1">' +
       '<h2 id="m-h">' + esc(title) + '</h2>' + body +
       '<div class="actions">' + actions + '</div></div></div>';
   }
@@ -488,7 +612,7 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
     switch (m.kind) {
       case 'confirm':
         return modal(m.title, '<p>' + m.text + '</p>',
-          '<button class="btn primary" data-act="modal-yes" data-k="m-yes">Yes</button><button class="btn" data-act="modal-close" data-k="m-no">No</button>');
+          '<button class="btn" data-act="modal-close" data-k="m-no">No</button><button class="btn primary" data-act="modal-yes" data-k="m-yes">Yes</button>');
       case 'incomplete':
         return modal('Incomplete Question Warning',
           '<p>You have not selected an answer for this question or have not selected enough answers. Select OK to proceed to the next question although this question is incomplete. Select CANCEL to remain on the question.</p>' +
@@ -546,7 +670,7 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
       }
       case 'exit':
         return modal('Exit simulator', '<p>' + t('exit.text') + '</p>',
-          '<button class="btn primary" data-act="modal-yes" data-k="m-yes">Yes</button><button class="btn" data-act="modal-close" data-k="m-no">No</button>');
+          '<button class="btn" data-act="modal-close" data-k="m-no">No</button><button class="btn primary" data-act="modal-yes" data-k="m-yes">Yes</button>');
     }
     return '';
   }
@@ -613,7 +737,7 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
     ui.cs = { open: {}, all: false };
     ui.filter = 'all';
     ui.modal = null;
-    if (mode === 'exam') { ui.screen = 'pre'; ui.pre = 0; }
+    if (mode === 'exam') { ui.screen = 'pre'; }
     else { S.start(att, now()); ui.screen = 'exam'; }
     store.put(att);
     store.pref('current', att.id);
@@ -626,6 +750,7 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
       store.pref('mixUsage', all);
     }
     render();
+    if (mode === 'exam') focusPreTitle();
   }
 
   function resume(att) {
@@ -633,11 +758,12 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
     if (!att.notes) att.notes = {};
     ui.modal = null;
     ui.cs = { open: {}, all: false };
-    if (att.status === 'ready') { ui.screen = 'pre'; ui.pre = 0; }
+    if (att.status === 'ready') { ui.screen = 'pre'; }
     else { S.resumeAfterReload(att, now()); ui.screen = 'exam'; }
     store.pref('current', att.id);
     save();
     render();
+    if (ui.screen === 'pre') focusPreTitle();
   }
 
   function showReport(id) {
@@ -689,6 +815,11 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
     if (h && !ui.modal) h.focus({ preventScroll: true });
   }
 
+  function focusPreTitle() {
+    var h = app.querySelector('[data-k="pre-title"]');
+    if (h) h.focus({ preventScroll: true });
+  }
+
   function confirmEnd(kind) {
     var a = ui.att;
     var text = kind === 'finish'
@@ -723,7 +854,14 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
           focusTitle();
           return;
         }
-        if (m.then === 'discard') { store.discard(m.bank); render(); return; }
+        if (m.then === 'discard') {
+          var discardedBankId = m.bank;
+          store.discard(discardedBankId);
+          render();
+          var bankExamButton = app.querySelector('[data-k="exam-' + discardedBankId + '"]');
+          if (bankExamButton) bankExamButton.focus({ preventScroll: true });
+          return;
+        }
         if (m.then === 'reset') {
           store.resetProgress();
           ui.att = null;
@@ -778,10 +916,23 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
       case 'home': ui.screen = 'home'; ui.reportId = null; render(); window.scrollTo(0, 0); break;
       case 'reset-progress': ui.modal = { kind: 'confirm', title: 'Zerar progresso', text: 'Apagar <strong>todo o histórico</strong> de simulados, as tentativas em andamento e os indicadores do painel? Idioma, tema e tempo extra são mantidos. <strong>Esta ação não pode ser desfeita.</strong>', then: 'reset' }; render(); break;
       case 'dash': ui.screen = 'dash'; ui.reportId = null; ui.modal = null; render(); window.scrollTo(0, 0); break;
-      case 'pre-accept': ui.pre = 1; render(); break;
-      case 'pre-decline': ui.modal = null; store.discard(a.bankId); ui.att = null; ui.screen = 'home'; store.pref('current', null); render(); break;
-      case 'pre-next': if (ui.pre > 0 && ui.pre < PRE.length - 1) ui.pre++; render(); break;
-      case 'pre-prev': if (ui.pre > 0) ui.pre--; render(); break;
+      case 'setup-focus': {
+        var setup = app.querySelector('#sh-setup');
+        if (setup) { setup.focus({ preventScroll: true }); setup.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+        break;
+      }
+      case 'pre-decline': {
+        var declinedBankId = a.bankId;
+        ui.modal = null;
+        store.discard(declinedBankId);
+        ui.att = null;
+        ui.screen = 'home';
+        store.pref('current', null);
+        render();
+        var examButton = app.querySelector('[data-k="exam-' + declinedBankId + '"]');
+        if (examButton) examButton.focus({ preventScroll: true });
+        break;
+      }
       case 'pre-start': S.start(a, now()); ui.screen = 'exam'; save(); render(); focusTitle(); break;
       case 'next': goNext(false); break;
       case 'prev': if (S.prev(a)) { save(); render(); focusTitle(); } break;
@@ -857,7 +1008,37 @@ var GHX = globalThis.GHX || (globalThis.GHX = {});
       setAnswer({ kind: 'hot', region: t.getAttribute('data-region') });
       return;
     }
+    var dialog = app.querySelector('[role="dialog"]');
+    if (dialog && e.key === 'Tab') {
+      var focusable = Array.prototype.slice.call(dialog.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )).filter(function (el, index, list) {
+        if (!el.getClientRects().length) return false;
+        if (el.type !== 'radio') return true;
+        var group = list.filter(function (candidate) { return candidate.type === 'radio' && candidate.name === el.name; });
+        return group.some(function (candidate) { return candidate.checked; })
+          ? el.checked
+          : el === group[0];
+      });
+      if (!focusable.length) { e.preventDefault(); return; }
+      var first = focusable[0], last = focusable[focusable.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+      return;
+    }
+    if (e.key === 'Escape' && ui.att && ui.att.status === 'break') {
+      e.preventDefault();
+      S.endBreak(ui.att, now());
+      save();
+      if (ui.att.status === 'finished') showReport(ui.att.id);
+      else { render(); focusTitle(); }
+      return;
+    }
     if (e.key === 'Escape' && ui.modal && !(dnd && dnd.carrying())) {
+      e.preventDefault();
       ui.modal = null;
       render();
     }

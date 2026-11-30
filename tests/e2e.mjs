@@ -152,14 +152,14 @@ async function touchDrag(from, to) {
 }
 
 const KEYS = {
-  Enter: { code: 'Enter', vk: 13, text: '\r' }, ' ': { code: 'Space', vk: 32, text: ' ' }, Tab: { code: 'Tab', vk: 9 },
-  ArrowDown: { code: 'ArrowDown', vk: 40 }, ArrowUp: { code: 'ArrowUp', vk: 38 }, ArrowRight: { code: 'ArrowRight', vk: 39 },
+  Enter: { code: 'Enter', vk: 13, text: '\r' }, ' ': { code: 'Space', vk: 32, text: ' ' }, Tab: { code: 'Tab', vk: 9 }, 'Shift+Tab': { code: 'Tab', vk: 9, modifiers: 8 },
+  ArrowDown: { code: 'ArrowDown', vk: 40 }, ArrowUp: { code: 'ArrowUp', vk: 38 }, ArrowRight: { code: 'ArrowRight', vk: 39 }, PageDown: { code: 'PageDown', vk: 34 },
   Escape: { code: 'Escape', vk: 27 }, Delete: { code: 'Delete', vk: 46 },
 };
 
 async function key(k) {
   const d = KEYS[k];
-  const base = { key: k, code: d.code, windowsVirtualKeyCode: d.vk, nativeVirtualKeyCode: d.vk };
+  const base = { key: k === 'Shift+Tab' ? 'Tab' : k, code: d.code, windowsVirtualKeyCode: d.vk, nativeVirtualKeyCode: d.vk, modifiers: d.modifiers || 0 };
   await cdp.send('Input.dispatchKeyEvent', { type: d.text ? 'keyDown' : 'rawKeyDown', ...base, text: d.text });
   await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
   await sleep(25);
@@ -301,7 +301,11 @@ async function run() {
   assert.equal(await evaluate(`document.querySelectorAll('.sh-bank').length`), 15);
   assert.match(await text('[data-bank-card="gh300-mix-adv"]'), /0 execuções · 240 de 240 questões do nível ainda não sorteadas/);
   assert.match(await text('.start-screen'), /700/);
-  assert.match(await text('.start-screen'), /sem estudo de caso/);
+  assert.match(await text('.start-screen'), /sem estudos de caso/);
+  assert.equal(await evaluate(`document.querySelectorAll('.sh-roadmap-step').length`), 3);
+  assert.equal(await evaluate(`document.querySelector('[data-k="home-next-study"]').getAttribute('data-mode')`), 'study');
+  await click('[data-k="setup-focus"]');
+  assert.equal(await evaluate(`document.activeElement.id`), 'sh-setup');
   await shot('01-home');
   {
     const full = await evaluate('document.documentElement.scrollHeight');
@@ -322,22 +326,40 @@ async function run() {
   }
   step('tela inicial com 15 simulados (4 fixos e 1 aleatório por nível) e nota sobre a prova e a pontuação');
 
-  // Pré-prova na sequência do sandbox oficial do GitHub
+  await click('[data-k="home-next-study"]');
+  await waitFor(`document.querySelector('.exam')`);
+  assert.equal(await app('a.mode'), 'study');
+  assert.equal(await evaluate(`document.querySelector('#app').classList.contains('scr-pre')`), false);
+  await click('[data-act="exit"]');
+  await confirmYes();
+  await waitFor(`document.querySelector('.start-screen')`);
+  step('recomendação principal abre o modo estudo direto e permite retomar a tentativa');
+
+  // Pré-prova guiada em uma tela com acordo e início explícito
+  await click('[data-act="start"][data-mode="exam"][data-bank="gh300-full-a"]');
+  await waitFor(`document.querySelector('.pre')`);
+  assert.equal(await evaluate(`document.activeElement.getAttribute('data-k')`), 'pre-title');
+  await click('[data-act="pre-decline"]');
+  await waitFor(`document.querySelector('.start-screen')`);
+  assert.equal(await evaluate(`document.activeElement.getAttribute('data-k')`), 'exam-gh300-full-a');
+
   await click('input[data-act="extra"]');
   await click('[data-act="start"][data-mode="exam"][data-bank="gh300-full-a"]');
   await waitFor(`document.querySelector('.pre')`);
-  assert.match(await text('.pre-card h1'), /^Candidate Agreement$/);
-  assert.match(await text('.pre-card'), /No, I don't agree/);
+  assert.match(await text('.pre-card h1'), /^Antes de começar$/);
+  assert.equal(await evaluate(`document.querySelectorAll('.pre-step').length`), 3);
+  assert.match(await text('.pre-card'), /Na prova real/);
+  assert.match(await text('.pre-card'), /Tempo de prova\s*130 minutos/i);
+  assert.match(await text('.pre-card'), /Questões\s*60/i);
+  assert.match(await text('.pre-instructions'), /cronômetro continua correndo durante a pausa/);
+  assert.match(await text('.pre-foot'), /Não aceito/);
+  assert.match(await text('.pre-foot'), /Concordo e começo o simulado/);
+  await tabTo('.pre-instructions summary');
+  await key('Enter');
+  assert.equal(await evaluate(`document.querySelector('.pre-instructions').open`), true);
+  await key('Enter');
+  assert.equal(await evaluate(`document.querySelector('.pre-instructions').open`), false);
   await shot('02-pre');
-  await click('[data-act="pre-accept"]');
-  assert.match(await text('.pre-card h1'), /Overview/);
-  assert.match(await text('.pre-card'), /Exam Time:\s*130 minutes/);
-  assert.match(await text('.pre-card'), /Total Questions:\s*60/);
-  await click('[data-act="pre-next"]');
-  assert.match(await text('.pre-card h1'), /Information and Instructions/);
-  assert.match(await text('.pre-card'), /cronômetro continua correndo durante a pausa/);
-  await click('[data-act="pre-next"]');
-  assert.match(await text('.pre-card h1'), /Ready to Start\?/);
   await click('[data-act="pre-start"]');
   await waitFor(`document.querySelector('.exam')`);
   assert.equal(await app('a.limitMs'), 130 * 60000);
@@ -345,15 +367,21 @@ async function run() {
   assert.match(await text('#timer'), /^02 : 09 : 5\d$|^02 : 10 : 00$/);
   assert.match(await text('.xh-title h1'), /^Question 1$/);
   assert.match(await text('.hcenter'), /Question Progress \(0\/60\)/);
-  step('pré-prova (Candidate Agreement, Overview, Information and Instructions, Ready to Start?) e +30 minutos');
+  step('pré-prova guiada em uma tela, aceite explícito do acordo e +30 minutos');
 
   // Incomplete Question Warning também para questão sem resposta
   const general = await app('S.section(a).items');
   await next();
   await waitFor(`document.querySelector('.modal h2') && /Incomplete Question Warning/.test(document.querySelector('.modal h2').textContent)`);
   assert.match(await text('.modal'), /Select OK to proceed/);
+  assert.equal(await evaluate(`document.querySelector('[role="dialog"]').contains(document.activeElement)`), true);
+  await evaluate(`document.querySelector('[data-k="m-yes"]').focus()`);
+  await key('Tab');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('data-k')`), 'm-no');
+  await key('Escape');
+  assert.equal(await evaluate(`document.querySelector('.modal')`), null);
+  assert.equal(await evaluate(`document.activeElement.getAttribute('data-k')`), 'next');
   await shot('03-incomplete');
-  await click('[data-act="modal-close"]');
   assert.equal(await curId(), general[0]);
   step('Incomplete Question Warning (Cancel/OK) ao avançar sem resposta');
 
@@ -368,12 +396,26 @@ async function run() {
   for (const k of ['7', '×', '6', '=']) await click(`[data-act="calc-key"][data-key="${k}"]`);
   assert.equal((await text('.calc-disp')).trim(), '42');
   await click('[data-act="modal-close"]');
-  await click('[data-act="scheme"]'); await click('input[data-v="dark"]');
+  await click('[data-act="scheme"]'); await click('input[data-v="contrast"]');
+  await key('Shift+Tab');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('data-k')`), 'm-close');
+  assert.equal(await evaluate(`document.querySelector('[role="dialog"]').contains(document.activeElement)`), true);
+  await click('input[data-v="dark"]');
   assert.equal(await evaluate(`document.documentElement.getAttribute('data-scheme')`), 'dark');
   await click('[data-act="modal-close"]');
   await click('[data-act="textsize"]'); await click('input[data-v="1.15"]'); await click('[data-act="modal-close"]');
   assert.equal(await evaluate(`getComputedStyle(document.documentElement).getPropertyValue('--fs').trim()`), '1.15');
   await click('[data-act="help"]'); assert.match(await text('.modal'), /Multiple choice/); await click('[data-act="modal-close"]');
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 420, deviceScaleFactor: 1, mobile: true });
+  await click('[data-act="help"]');
+  await waitFor(`document.querySelector('.modal') && document.querySelector('.modal').scrollHeight > document.querySelector('.modal').clientHeight`);
+  assert.equal(await evaluate(`document.activeElement.matches('.modal[tabindex="0"]')`), true);
+  await key('PageDown');
+  await sleep(100);
+  assert.ok(await evaluate(`document.querySelector('.modal').scrollTop > 0`), 'PageDown deve rolar as instruções longas do diálogo');
+  await key('Escape');
+  assert.equal(await evaluate(`document.querySelector('.modal')`), null);
+  await cdp.send('Emulation.clearDeviceMetricsOverride');
   await click('[data-act="hide-time"]');
   assert.equal(await evaluate(`document.getElementById('timer').hidden`), true);
   await click('[data-act="hide-time"]');
@@ -420,13 +462,17 @@ async function run() {
       assert.match(await text('.modal'), /continua correndo/);
       await confirmYes();
       await waitFor(`document.querySelector('.overlay.break')`);
+      assert.equal(await evaluate(`document.querySelector('.overlay.break').contains(document.activeElement)`), true);
+      await key('Tab');
+      assert.equal(await evaluate(`document.activeElement.getAttribute('data-k')`), 'break-end');
       const r1 = await app('S.remainingMs(a, Date.now())');
       await sleep(1300);
       const r2 = await app('S.remainingMs(a, Date.now())');
       assert.ok(r1 - r2 >= 1000, 'o tempo deveria correr durante a pausa');
       await shot('06-break');
-      await click('[data-act="break-end"]');
+      await key('Escape');
       assert.equal(await app('a.status'), 'running');
+      assert.equal(await evaluate(`document.activeElement.getAttribute('data-k')`), 'q-title');
       assert.equal(await app(`S.canAnswer(a, ${JSON.stringify(shown)})`), false);
       assert.equal(await curId(), general[general.indexOf(shown) + 1]);
       assert.equal(await evaluate(`document.querySelector('[data-act="prev"]').disabled`), true);
@@ -520,10 +566,22 @@ async function run() {
   step('modo estudo: Corrigir com explicação/why/links, Reset Answer e navegação livre');
 
   await click('[data-act="exit"]');
+  assert.equal(await evaluate(`document.activeElement.getAttribute('data-k')`), 'm-no');
   await confirmYes();
   await waitFor(`document.querySelector('.start-screen')`);
   assert.match(await text('[data-bank-card="gh300-practice-a"]'), /Continuar/);
   step('Exit simulator mantém a tentativa para continuar');
+  await click('[data-act="start"][data-mode="study"][data-bank="gh300-practice-b"]');
+  await waitFor(`document.querySelector('.exam')`);
+  await click('[data-act="exit"]');
+  await confirmYes();
+  await waitFor(`document.querySelector('.start-screen')`);
+  await click('[data-act="discard"][data-bank="gh300-practice-b"]');
+  await waitFor(`/Descartar a tentativa em andamento/.test(document.body.textContent)`);
+  await confirmYes();
+  await waitFor(`document.querySelector('.start-screen') && !document.querySelector('[data-act="discard"][data-bank="gh300-practice-b"]')`);
+  assert.equal(await evaluate(`document.activeElement.getAttribute('data-k')`), 'exam-gh300-practice-b');
+  step('descartar tentativa devolve o foco ao cartão correspondente');
 
   // Mesma prova em inglês
   await click('input[data-act="lang"][data-v="en"]');
@@ -533,8 +591,9 @@ async function run() {
   assert.equal(await app('a.lang'), 'en');
   assert.match(await text('.pre-card'), /In the real exam/);
   assert.equal(await evaluate(`document.documentElement.lang`), 'en-US');
-  for (let i = 0; i < 3; i++) await click(i ? '[data-act="pre-next"]' : '[data-act="pre-accept"]');
   assert.match(await text('.pre-card'), /Practice Exam 10 — Beginner/);
+  assert.equal(await evaluate(`document.querySelectorAll('.pre-step').length`), 3);
+  assert.match(await text('.pre-foot'), /I agree and start the exam/);
   await click('[data-act="pre-start"]');
   await waitFor(`document.querySelector('.exam')`);
   for (let i = 0; i < 6; i++) {
@@ -655,6 +714,7 @@ async function run() {
   await waitFor(`document.querySelector('.progress-dashboard')`);
   await click('[data-act="reset-progress"]');
   await waitFor(`/Zerar progresso/.test((document.querySelector('.modal') || {}).textContent || '')`);
+  assert.equal(await evaluate(`document.activeElement.getAttribute('data-k')`), 'm-no');
   await confirmYes();
   await waitFor(`document.querySelector('.start-screen .sh-notice')`);
   assert.match(await text('.sh-notice'), /Progresso zerado/);

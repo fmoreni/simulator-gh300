@@ -6,8 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test tests/",
-    "serve": "python3 -m http.server 8765 --directory dist",
+    "test": "node --test tests/*.test.mjs",
+    "serve": "node serve.mjs",
     "e2e": "node tests/e2e.mjs"
   },
   "license": "MIT"

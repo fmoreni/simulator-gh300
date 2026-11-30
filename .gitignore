@@ -1,2 +1,14 @@
 node_modules/
 tests/e2e-output/
+.playwright-mcp/console-2026-11-29T18-21-32-165Z.log
+.playwright-mcp/console-2026-11-29T18-22-29-407Z.log
+.playwright-mcp/console-2026-11-29T18-22-45-189Z.log
+.playwright-mcp/console-2026-11-29T18-25-20-328Z.log
+.playwright-mcp/console-2026-11-29T18-26-34-308Z.log
+.playwright-mcp/page-2026-11-29T18-21-32-451Z.yml
+.playwright-mcp/page-2026-11-29T18-22-29-597Z.yml
+.playwright-mcp/page-2026-11-29T18-22-45-805Z.yml
+.playwright-mcp/page-2026-11-29T18-23-38-098Z.yml
+.playwright-mcp/page-2026-11-29T18-25-20-509Z.yml
+.playwright-mcp/page-2026-11-29T18-25-42-091Z.yml
+.playwright-mcp/page-2026-11-29T18-26-34-505Z.yml

@@ -1,0 +1,15 @@
+{
+  "skill": "contrast-master",
+  "scope": [
+    "D:/simulator-gh300/src/ui/app.js",
+    "D:/simulator-gh300/src/styles.css"
+  ],
+  "findings": [],
+  "passed": [
+    "Tema claro: ações principais, seleção de idioma e switches conferidos.",
+    "Tema escuro: ações primárias usam fundo com contraste suficiente para texto branco.",
+    "Alto contraste: seleção, ações e switch preservam indicadores distinguíveis.",
+    "Status e barras de prontidão usam texto legível e trilhas contrastantes.",
+    "Forced colors: switch, donut, pills, barras e ação primária usam cores do sistema."
+  ]
+}

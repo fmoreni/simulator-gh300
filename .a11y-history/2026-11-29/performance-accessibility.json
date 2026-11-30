@@ -1,0 +1,14 @@
+{
+  "skill": "performance-accessibility",
+  "scope": [
+    "D:/simulator-gh300/src/ui/app.js",
+    "D:/simulator-gh300/src/core/model.js"
+  ],
+  "findings": [],
+  "passed": [
+    "Metadados de bancos fixos e total de questões são calculados uma vez por sessão.",
+    "Estatísticas de bancos aleatórios permanecem sem cache entre execuções.",
+    "Histórico e tentativas ativas são lidos uma vez por banco em cada render da home.",
+    "Render instrumentado: chamadas de bankStats 30 para 3, buildSections 45 para 3, bankItems 54 para 15, history 31 para 16 e active 30 para 15."
+  ]
+}

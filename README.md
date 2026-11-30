@@ -42,7 +42,7 @@ Depois acesse **http://localhost:8765/dev.html**. O projeto não tem dependênci
 2. **Escolha o modo:**
    - **Modo exame:** simula a prova real, com cronômetro de 100 minutos e sem respostas durante a prova. Se o inglês não for sua língua nativa, marque **"Acrescentar 30 minutos"** antes de começar, como a acomodação oficial.
    - **Modo estudo:** sem cronômetro e com navegação livre. O botão **Corrigir** mostra se você acertou, a explicação, o motivo de cada alternativa e os links oficiais.
-3. **Antes da prova** (só no modo exame): *Candidate Agreement* → *Overview* → *Information and Instructions* → *Ready to Start?* → **Start**.
+3. **Antes da prova** (só no modo exame): uma tela reúne o acordo do candidato, os detalhes da prova e as instruções completas. Revise as etapas e use **Concordo e iniciar simulado** para começar. No modo estudo, a primeira questão abre diretamente.
 4. **Durante a prova:**
    - **Previous / Next** navegam entre as questões. Ao avançar com uma questão sem resposta ou com respostas a menos, aparece o **Incomplete Question Warning** (Cancel/OK).
    - **Review later** marca a questão para revisar; **Leave Feedback** marca para comentar depois da prova; **Reset Answer** limpa a resposta.

@@ -1,0 +1,16 @@
+{
+  "skill": "keyboard-navigator",
+  "scope": [
+    "D:/simulator-gh300/src/ui/app.js",
+    "D:/simulator-gh300/src/styles.css"
+  ],
+  "findings": [],
+  "passed": [
+    "Home guiada: caminho de preferências e próximo passo acessíveis por teclado.",
+    "Contêineres de questão, estudo de caso, revisão, layout móvel e tabelas entram na ordem de foco somente quando têm overflow.",
+    "Dialogues curtos: foco inicial seguro, contenção de Tab e restauração de foco.",
+    "Diálogos longos: painel rolável recebe foco e responde a PageDown.",
+    "Pausa: Tab permanece no diálogo e Escape encerra a pausa com foco na questão.",
+    "Mudança de tela e descarte: foco segue para a nova tela ou cartão correspondente."
+  ]
+}
